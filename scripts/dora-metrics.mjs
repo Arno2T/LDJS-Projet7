@@ -8,16 +8,23 @@
 // Definitions (see the README "DORA metrics" section):
 // - Deployment = a published SemVer GitHub release (tag vX.Y.Z, versioned GHCR images).
 // - Lead time = release publication - first commit of each PR shipped in that release.
-// - Failed deployment = a release that had to be followed by a corrective patch
-//   (vX.Y.Z followed by vX.Y.(Z+1)).
-// - Time to restore = first CI run detecting the problem (a failed incident job, any branch)
+// - Failed deployment = a release declared in INCIDENTS: it shipped a problem that
+//   required a corrective release. A patch release alone is not a failure (it can be
+//   a planned dependency update), so incidents are declared by hand.
+// - Time to restore = first CI run detecting the problem (a failed incident step, any branch)
 //   -> publication of the corrective release.
 
 import { execFileSync } from 'node:child_process';
 
 const WORKFLOW = 'ci.yml';
-// Jobs whose failure reveals a problem in what is deployed (security gate on the images).
-const INCIDENT_JOB = /^Docker/;
+// Steps whose failure reveals a problem in what is deployed (security gate on the images).
+// A build or smoke test failure in the same job is caused by the PR itself, not by a release.
+const INCIDENT_STEP = /^Trivy scan/;
+// Releases that shipped a problem, with the release that fixed it. Keep the reason.
+const INCIDENTS = new Map([
+  ['v0.2.0', { fixedBy: 'v0.2.1', reason: 'libxml2 CVE in the client image (Trivy)' }],
+  ['v0.3.0', { fixedBy: 'v0.3.1', reason: 'six HIGH libxml2 CVEs in the client image (Trivy)' }],
+]);
 // Failed runs that are known false positives, excluded from incidents and from the
 // "real" success rate. Keep the reason next to each id.
 const FALSE_POSITIVE_RUNS = new Map([
@@ -86,7 +93,7 @@ const PR_QUERY = `query($owner: String!, $name: String!, $endCursor: String) {
 const repo = gh(['repo', 'view', '--json', 'owner,name']);
 const prs = new Map(
   execFileSync('gh', ['api', 'graphql', '--paginate', '-f', `query=${PR_QUERY}`,
-    '-F', `owner=${repo.owner.login}`, '-F', `name=${repo.name}`,
+    '-f', `owner=${repo.owner.login}`, '-f', `name=${repo.name}`,
     '--jq', '.data.repository.pullRequests.nodes[] | {number, createdAt, mergedAt, firstCommit: .commits.nodes[0].commit.authoredDate}'],
   { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
     .split('\n')
@@ -100,13 +107,15 @@ const runs = gh(['run', 'list', '--workflow', WORKFLOW, '--limit', '1000',
   .filter((r) => r.status === 'completed')
   .sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
 
-const jobsCache = new Map();
-function failedJobs(runId) {
-  if (!jobsCache.has(runId)) {
+const stepsCache = new Map();
+function failedSteps(runId) {
+  if (!stepsCache.has(runId)) {
     const { jobs } = gh(['run', 'view', String(runId), '--json', 'jobs']);
-    jobsCache.set(runId, jobs.filter((j) => j.conclusion === 'failure').map((j) => j.name));
+    stepsCache.set(runId, jobs.flatMap((j) => j.steps ?? [])
+      .filter((step) => step.conclusion === 'failure')
+      .map((step) => step.name));
   }
-  return jobsCache.get(runId);
+  return stepsCache.get(runId);
 }
 
 // PRs shipped by a release = squash commits between the previous tag and this one.
@@ -145,27 +154,41 @@ const perRelease = releases.map((release, index) => {
 
 // ---------- Change failure rate and time to restore ----------
 
+const byTag = new Map(releases.map((r) => [r.tagName, r]));
 const incidents = [];
-releases.forEach((release, index) => {
-  const next = releases[index + 1];
-  if (!next) return;
-  const a = parseVersion(release.tagName);
-  const b = parseVersion(next.tagName);
-  if (a.major !== b.major || a.minor !== b.minor || b.patch !== a.patch + 1) return;
+for (const [failedTag, { fixedBy, reason }] of INCIDENTS) {
+  const release = byTag.get(failedTag);
+  const fix = byTag.get(fixedBy);
+  if (!release || !fix) {
+    console.error(`INCIDENTS: unknown release ${release ? fixedBy : failedTag}, entry ignored.`);
+    continue;
+  }
 
   const detection = runs.find((r) =>
     r.conclusion === 'failure'
     && !FALSE_POSITIVE_RUNS.has(r.databaseId)
     && ms(r.createdAt) > ms(release.publishedAt)
-    && ms(r.createdAt) < ms(next.publishedAt)
-    && failedJobs(r.databaseId).some((name) => INCIDENT_JOB.test(name)));
+    && ms(r.createdAt) < ms(fix.publishedAt)
+    && failedSteps(r.databaseId).some((name) => INCIDENT_STEP.test(name)));
 
   incidents.push({
-    failed: release.tagName,
-    fix: next.tagName,
+    failed: failedTag,
+    fix: fixedBy,
+    reason,
     detection,
-    restore: detection ? ms(next.publishedAt) - ms(detection.createdAt) : NaN,
+    restore: detection ? ms(fix.publishedAt) - ms(detection.createdAt) : NaN,
   });
+}
+
+// Reminder: a patch release not declared in INCIDENTS is counted as a planned release.
+releases.forEach((release, index) => {
+  const next = releases[index + 1];
+  if (!next || INCIDENTS.has(release.tagName)) return;
+  const a = parseVersion(release.tagName);
+  const b = parseVersion(next.tagName);
+  if (a.major === b.major && a.minor === b.minor && b.patch === a.patch + 1) {
+    console.error(`Note: ${next.tagName} patches ${release.tagName} but is not declared in INCIDENTS.`);
+  }
 });
 const restoreTimes = incidents.map((i) => i.restore).filter((v) => !Number.isNaN(v));
 
@@ -180,8 +203,9 @@ function pipelineStats(list) {
     total: counted.length,
     failures: failures.length,
     realFailures: real.length,
-    success: percent(counted.length - failures.length, counted.length),
-    realSuccess: percent(counted.length - real.length, counted.length),
+    success: percent(successes.length, counted.length),
+    // A false positive is a run that should have been green.
+    realSuccess: percent(successes.length + failures.length - real.length, counted.length),
     medianDuration: duration(median(successes.map((r) => ms(r.updatedAt) - ms(r.createdAt)))),
   };
 }
@@ -213,7 +237,7 @@ line('| Metric | Value | Detail |');
 line('|---|---|---|');
 line(`| Deployment frequency | ${releases.length} releases, ${(releases.length / (spanDays / 7)).toFixed(1)} / week | secondary: ${mainPushes.length} pushes on main |`);
 line(`| Lead time for changes | median ${duration(median(leadTimes))}, mean ${duration(mean(leadTimes))} | ${leadTimes.length} PRs; merge -> release median ${duration(median(mergeToDeploy))} |`);
-line(`| Change failure rate | ${percent(incidents.length, releases.length)} (${incidents.length}/${releases.length}) | ${incidents.map((i) => `${i.failed} fixed by ${i.fix}`).join(', ') || 'none'} |`);
+line(`| Change failure rate | ${percent(incidents.length, releases.length)} (${incidents.length}/${releases.length}) | ${incidents.map((i) => `${i.failed} fixed by ${i.fix}`).join(', ') || 'none'} (declared in INCIDENTS) |`);
 line(`| Time to restore | median ${duration(median(restoreTimes))} | ${incidents.length} incident(s), detection -> corrective release |`);
 line();
 line('## Releases');
@@ -226,11 +250,11 @@ for (const r of perRelease) {
 line();
 line('## Incidents');
 line();
-line('| Failed release | Corrective release | Detected by run | Detected at | Time to restore |');
-line('|---|---|---|---|---|');
+line('| Failed release | Corrective release | Reason | Detected by run | Detected at | Time to restore |');
+line('|---|---|---|---|---|---|');
 for (const i of incidents) {
   const run = i.detection;
-  line(`| ${i.failed} | ${i.fix} | ${run ? `${run.databaseId} (${run.event}, ${run.headBranch})` : 'not found'} | ${run ? run.createdAt : '-'} | ${duration(i.restore)} |`);
+  line(`| ${i.failed} | ${i.fix} | ${i.reason} | ${run ? `${run.databaseId} (${run.event}, ${run.headBranch})` : 'not found'} | ${run ? run.createdAt : '-'} | ${duration(i.restore)} |`);
 }
 line();
 line('## Pipeline KPIs');

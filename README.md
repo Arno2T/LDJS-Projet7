@@ -213,10 +213,19 @@ node scripts/dora-metrics.mjs > dora-report-$(date +%F).md
 |---|---|
 | Deployment frequency | Published SemVer releases (`vX.Y.Z` tag, versioned GHCR images). Pushes on `main` are shown as a secondary indicator. |
 | Lead time for changes | Release publication minus the first commit of each PR included in that release. |
-| Change failure rate | Share of releases that needed a corrective patch (`vX.Y.Z` followed by `vX.Y.(Z+1)`). |
-| Time to restore | Time from the first CI run whose `Docker` job (Trivy gate) failed after the faulty release, to the publication of the corrective release. |
+| Change failure rate | Share of releases that shipped a problem and needed a corrective release. Incidents are declared by hand in `INCIDENTS` (failed release, corrective release, reason): a patch release alone is not a failure, because it can be a planned dependency update. |
+| Time to restore | Time from the first CI run whose `Trivy scan` step failed after the faulty release (any branch), to the publication of the corrective release. Build or smoke test failures are not counted: they come from the pull request itself, not from what is deployed. |
 
-The report also gives the success rate and median duration of the CI runs on `main`, on pull requests and overall. Known false positives (for example a Gitleaks alert on the public `sonar.projectKey`) are listed in `FALSE_POSITIVE_RUNS` with their reason. They count in the raw success rate, but not in the incidents or in the "real" rate.
+The report also gives the success rate and median duration of the CI runs on `main`, on pull requests and overall. Known false positives (for example a Gitleaks alert on the public `sonar.projectKey`) are listed in `FALSE_POSITIVE_RUNS` with their reason. They count in the raw success rate, but not in the incidents or in the "real" rate. Only `success` runs count as green: `cancelled` and `skipped` runs are left out, and any other conclusion (`timed_out`, `startup_failure`...) lowers the success rate.
+
+When a patch release follows a release that is not declared in `INCIDENTS`, the script prints a note on stderr so that an incident is not forgotten. The report itself is not affected.
+
+Limits:
+
+- There is no production environment: a deployment is a published release of the GHCR images.
+- Time to restore starts at detection by the CI, not at the moment the problem appeared (for a CVE, its publication date).
+- The sample is small (a few releases), so the change failure rate is an indication, not a trend.
+- `v0.1.0` gathers every PR since the start of the project, which raises the lead time. Dependabot PRs lower it.
 
 ## Available Scripts
 
