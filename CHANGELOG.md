@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/Arno2T/LDJS-Projet7/compare/v0.3.0...v0.3.1) (2026-12-01)
+
+
+### CI/CD
+
+* **deps:** bump SonarSource/sonarqube-scan-action from 8.5.0 to 8.5.1 in the actions group across 1 directory ([#44](https://github.com/Arno2T/LDJS-Projet7/issues/44)) ([d2fd096](https://github.com/Arno2T/LDJS-Projet7/commit/d2fd09665dad2ab1446bb04410a1301bebe1e56f))
+* fix scheduled scans ([#47](https://github.com/Arno2T/LDJS-Projet7/issues/47)) ([340238d](https://github.com/Arno2T/LDJS-Projet7/commit/340238dc04821d10ac240ff1115331563efe3985))
+
 ## [0.3.0](https://github.com/Arno2T/LDJS-Projet7/compare/v0.2.1...v0.3.0) (2026-11-25)
 
 
