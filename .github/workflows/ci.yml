@@ -180,6 +180,8 @@ jobs:
           context: client
           tags: orion-crm-client:local
           load: true
+          # Always rebuild the runtime stage so "apk upgrade" fetches today's Alpine fixes
+          no-cache-filters: runtime
           cache-from: type=gha,scope=client
           cache-to: type=gha,mode=max,scope=client
 
@@ -272,3 +274,5 @@ jobs:
           annotations: ${{ steps.meta.outputs.annotations }}
           # Read-only reuse of the cache written by the "docker" job (same layers as the scanned image)
           cache-from: type=gha,scope=${{ matrix.app }}
+          # Client runtime stage is rebuilt, as in the "docker" job, to get the latest Alpine fixes
+          no-cache-filters: ${{ matrix.app == 'client' && 'runtime' || '' }}

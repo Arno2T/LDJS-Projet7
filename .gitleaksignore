@@ -1,0 +1,2 @@
+# sonar.projectKey is a public identifier, not a secret (generic-api-key false positive)
+d5972584404831dccf55d051cf50cd31f3b4f20d:sonar-project.properties:generic-api-key:1
