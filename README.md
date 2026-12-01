@@ -200,6 +200,24 @@ Stop the stack with `docker compose -f docker-compose-elk.yml down` (add `-v` to
 - Filebeat runs as `root` and mounts the Docker socket (read-only) to read container logs and metadata. Access to the Docker socket is equivalent to root on the host: this is an accepted risk for local use.
 - HTTP headers (`Authorization`, `Cookie`) are never logged by the server.
 
+## DORA metrics
+
+`scripts/dora-metrics.mjs` computes the four DORA metrics and pipeline KPIs from the GitHub history. It is read-only: it only calls the GitHub CLI and `git log`. You need Node.js and an authenticated `gh` (`gh auth login`).
+
+```bash
+git fetch --tags
+node scripts/dora-metrics.mjs > dora-report-$(date +%F).md
+```
+
+| Metric | How it is measured |
+|---|---|
+| Deployment frequency | Published SemVer releases (`vX.Y.Z` tag, versioned GHCR images). Pushes on `main` are shown as a secondary indicator. |
+| Lead time for changes | Release publication minus the first commit of each PR included in that release. |
+| Change failure rate | Share of releases that needed a corrective patch (`vX.Y.Z` followed by `vX.Y.(Z+1)`). |
+| Time to restore | Time from the first CI run whose `Docker` job (Trivy gate) failed after the faulty release, to the publication of the corrective release. |
+
+The report also gives the success rate and median duration of the CI runs on `main`, on pull requests and overall. Known false positives (for example a Gitleaks alert on the public `sonar.projectKey`) are listed in `FALSE_POSITIVE_RUNS` with their reason. They count in the raw success rate, but not in the incidents or in the "real" rate.
+
 ## Available Scripts
 
 ### Backend (server/)
