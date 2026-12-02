@@ -45,7 +45,7 @@ function git(args) {
 const ms = (iso) => new Date(iso).getTime();
 
 function median(values) {
-  if (values.length === 0) return NaN;
+  if (values.length === 0) return Number.NaN;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
@@ -176,7 +176,7 @@ for (const [failedTag, { fixedBy, reason }] of INCIDENTS) {
     fix: fixedBy,
     reason,
     detection,
-    restore: detection ? ms(fix.publishedAt) - ms(detection.createdAt) : NaN,
+    restore: detection ? ms(fix.publishedAt) - ms(detection.createdAt) : Number.NaN,
   });
 }
 
